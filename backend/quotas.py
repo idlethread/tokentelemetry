@@ -1484,4 +1484,5 @@ def default_quota_providers() -> List[QuotaProvider]:
         StaticQuotaProvider("zcode", "ZCode", "ZCode keeps its coding-plan usage in the Z.ai account API; nothing local reports it."),
         StaticQuotaProvider("kimi", "Kimi Code", "Kimi Code keeps its membership usage allowance server-side; nothing local reports it."),
         StaticQuotaProvider("openai_compat", "OpenAI-compatible server", "This is a user-configured endpoint, so quota belongs to that provider's own account API."),
+        StaticQuotaProvider("cliproxy", "CLIProxyAPI", "CLIProxyAPI is a request-routing proxy; plan quota belongs to each upstream provider account."),
     ]
