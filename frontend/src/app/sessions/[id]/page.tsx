@@ -1255,6 +1255,58 @@ export default function SessionDetailPage() {
           <span className="text-[11px] uppercase tracking-[0.18em] text-[var(--tt-fg-dim)]">Loading session trace…</span>
         </div>
       ) : events.length === 0 && !showTrace ? (
+        agent === "cliproxy" && rawEvents.length > 0 ? (
+          <div className="flex-1 overflow-y-auto p-6">
+            <h2 className="text-[13px] font-semibold text-[var(--tt-fg)] mb-4">
+              {rawEvents.length} request{rawEvents.length !== 1 ? "s" : ""} via CLIProxyAPI
+            </h2>
+            <div className="rounded-[var(--tt-radius)] border border-[var(--tt-border)] overflow-hidden">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="bg-[var(--tt-sunken)] border-b border-[var(--tt-border)]">
+                    <th className="text-left px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Time</th>
+                    <th className="text-left px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Model</th>
+                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">In</th>
+                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Out</th>
+                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Cached</th>
+                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Latency</th>
+                    <th className="text-center px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rawEvents.map((r: TraceValue, i: number) => {
+                    const ts = r.timestamp ? new Date(r.timestamp) : null;
+                    const tok = r.tokens || r.token_breakdown?.input || {};
+                    const inp = tok.input_tokens ?? 0;
+                    const out = tok.output_tokens ?? 0;
+                    const cached = tok.cached_tokens ?? tok.cache_read_tokens ?? 0;
+                    const latMs = r.latency_ms ?? 0;
+                    const failed = r.failed ?? false;
+                    return (
+                      <tr key={i} className="border-b border-[var(--tt-border)] last:border-0 hover:bg-[var(--tt-panel)]/40">
+                        <td className="px-3 py-1.5 text-[var(--tt-fg-muted)] font-mono whitespace-nowrap">
+                          {ts ? ts.toISOString().slice(11, 19) : "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-[var(--tt-fg)] max-w-[140px] truncate">
+                          {r.model || r.alias || "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">{inp.toLocaleString()}</td>
+                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">{out.toLocaleString()}</td>
+                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-dim)] font-mono">{cached.toLocaleString()}</td>
+                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">
+                          {latMs >= 1000 ? `${(latMs/1000).toFixed(1)}s` : `${latMs}ms`}
+                        </td>
+                        <td className="px-3 py-1.5 text-center">
+                          <span className={`inline-block w-1.5 h-1.5 rounded-full ${failed ? "bg-red-400" : "bg-emerald-400"}`} title={failed ? "failed" : "ok"} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
         <div className="flex-1 flex items-center justify-center p-12">
           <div className="max-w-md text-center space-y-4">
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-[var(--tt-radius-lg)] bg-[var(--tt-panel)] border border-[var(--tt-border)] text-[var(--tt-fg-dim)]">
@@ -1263,15 +1315,14 @@ export default function SessionDetailPage() {
             <div>
               <h2 className="text-[15px] font-semibold text-[var(--tt-fg)] mb-1">No trace available</h2>
               <p className="text-[12px] text-[var(--tt-fg-muted)] leading-relaxed">
-                {agent === "cliproxy"
-                  ? "CLIProxyAPI routes requests but does not record conversation transcripts. Per-request stats (tokens, latency, model, credential) appear in the Context panel on the right."
-                  : agent === "antigravity"
+                {agent === "antigravity"
                   ? "No per-step trace was found for this session. Antigravity CLI (agy) sessions render their full trajectory here; IDE/app or older log-only sessions keep just the metadata, which still appears in Insights and Analytics."
                   : "This session was registered but no per-step events were found in the local log. The session metadata still appears in Insights and Analytics."}
               </p>
             </div>
           </div>
         </div>
+        )
       ) : (
         <main className={`flex-1 w-full ${showTrace ? "" : "max-w-[1800px]"} mx-auto grid min-h-0 ${showTrace ? (sidebarOpen ? "grid-cols-[minmax(0,1fr)] grid-rows-[minmax(680px,1fr)_480px] overflow-y-auto min-[1440px]:grid-cols-[minmax(0,1fr)_320px] min-[1440px]:grid-rows-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)]") : (sidebarOpen ? "grid-cols-[240px_1fr_380px]" : "grid-cols-[240px_1fr_40px]")}`}>
           {/* LEFT: Step Index (step view only) */}
