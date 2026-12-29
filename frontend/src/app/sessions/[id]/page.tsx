@@ -1255,58 +1255,128 @@ export default function SessionDetailPage() {
           <span className="text-[11px] uppercase tracking-[0.18em] text-[var(--tt-fg-dim)]">Loading session trace…</span>
         </div>
       ) : events.length === 0 && !showTrace ? (
-        agent === "cliproxy" && rawEvents.length > 0 ? (
-          <div className="flex-1 overflow-y-auto p-6">
-            <h2 className="text-[13px] font-semibold text-[var(--tt-fg)] mb-4">
-              {rawEvents.length} request{rawEvents.length !== 1 ? "s" : ""} via CLIProxyAPI
-            </h2>
-            <div className="rounded-[var(--tt-radius)] border border-[var(--tt-border)] overflow-hidden">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="bg-[var(--tt-sunken)] border-b border-[var(--tt-border)]">
-                    <th className="text-left px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Time</th>
-                    <th className="text-left px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Model</th>
-                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">In</th>
-                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Out</th>
-                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Cached</th>
-                    <th className="text-right px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Latency</th>
-                    <th className="text-center px-3 py-2 text-[var(--tt-fg-dim)] font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rawEvents.map((r: TraceValue, i: number) => {
-                    const ts = r.timestamp ? new Date(r.timestamp) : null;
-                    const tok = r.tokens || r.token_breakdown?.input || {};
-                    const inp = tok.input_tokens ?? 0;
-                    const out = tok.output_tokens ?? 0;
-                    const cached = tok.cached_tokens ?? tok.cache_read_tokens ?? 0;
-                    const latMs = r.latency_ms ?? 0;
-                    const failed = r.failed ?? false;
-                    return (
-                      <tr key={i} className="border-b border-[var(--tt-border)] last:border-0 hover:bg-[var(--tt-panel)]/40">
-                        <td className="px-3 py-1.5 text-[var(--tt-fg-muted)] font-mono whitespace-nowrap">
-                          {ts ? ts.toISOString().slice(11, 19) : "—"}
-                        </td>
-                        <td className="px-3 py-1.5 text-[var(--tt-fg)] max-w-[140px] truncate">
-                          {r.model || r.alias || "—"}
-                        </td>
-                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">{inp.toLocaleString()}</td>
-                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">{out.toLocaleString()}</td>
-                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-dim)] font-mono">{cached.toLocaleString()}</td>
-                        <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">
-                          {latMs >= 1000 ? `${(latMs/1000).toFixed(1)}s` : `${latMs}ms`}
-                        </td>
-                        <td className="px-3 py-1.5 text-center">
-                          <span className={`inline-block w-1.5 h-1.5 rounded-full ${failed ? "bg-red-400" : "bg-emerald-400"}`} title={failed ? "failed" : "ok"} />
-                        </td>
+        agent === "cliproxy" && rawEvents.length > 0 ? (() => {
+          const successes   = rawEvents.filter((r: TraceValue) => !r.failed);
+          const totalInp    = successes.reduce((a: number, r: TraceValue) => a + (r.tokens?.input_tokens   ?? 0), 0);
+          const totalOut    = successes.reduce((a: number, r: TraceValue) => a + (r.tokens?.output_tokens  ?? 0), 0);
+          const totalCached = successes.reduce((a: number, r: TraceValue) => a + (r.tokens?.cached_tokens  ?? r.tokens?.cache_read_tokens ?? 0), 0);
+          const totalCw     = successes.reduce((a: number, r: TraceValue) => a + (r.tokens?.cache_creation_tokens ?? 0), 0);
+          const lats        = successes.map((r: TraceValue) => r.latency_ms ?? 0).filter((l: number) => l > 0).sort((a: number,b: number)=>a-b);
+          const avgLat      = lats.length ? Math.round(lats.reduce((a: number,b: number)=>a+b,0)/lats.length) : 0;
+          const p95Lat      = lats.length ? lats[Math.floor(lats.length*0.95)] : 0;
+          const ttfts       = successes.map((r: TraceValue) => r.ttft_ms ?? 0).filter((t: number) => t > 0);
+          const avgTtft     = ttfts.length ? Math.round(ttfts.reduce((a: number,b: number)=>a+b,0)/ttfts.length) : 0;
+          const models      = [...new Set(successes.map((r: TraceValue) => r.model||r.alias).filter(Boolean))];
+          const firstTs     = rawEvents[0]?.timestamp ? new Date(rawEvents[0].timestamp) : null;
+          const lastTs      = rawEvents[rawEvents.length-1]?.timestamp ? new Date(rawEvents[rawEvents.length-1].timestamp) : null;
+          const durMs       = firstTs && lastTs ? lastTs.getTime()-firstTs.getTime() : 0;
+          const lastRl      = [...rawEvents].reverse().find((r: TraceValue) => r.response_headers?.["Anthropic-Ratelimit-Unified-5h-Utilization"]);
+          const rl5h        = lastRl?.response_headers?.["Anthropic-Ratelimit-Unified-5h-Utilization"]?.[0];
+          const rl7d        = lastRl?.response_headers?.["Anthropic-Ratelimit-Unified-7d-Utilization"]?.[0];
+          const upSid       = rawEvents[0]?.session_id;
+          const cred        = rawEvents[0]?.auth_id || rawEvents[0]?.source;
+          const clientIp    = rawEvents[0]?.client_ip;
+          const ua          = rawEvents[0]?.user_agent;
+          const geo         = rawEvents[0]?.inference_geo;
+          const tier        = rawEvents[0]?.response_service_tier || rawEvents[0]?.service_tier;
+
+          const fmt  = (ms: number) => ms >= 1000 ? `${(ms/1000).toFixed(1)}s` : `${ms}ms`;
+          const fmtD = (ms: number) => {
+            if (ms < 60000) return `${Math.round(ms/1000)}s`;
+            if (ms < 3600000) return `${Math.floor(ms/60000)}m ${Math.round((ms%60000)/1000)}s`;
+            return `${Math.floor(ms/3600000)}h ${Math.floor((ms%3600000)/60000)}m`;
+          };
+          const SR = ({ k, v, mono=false }: { k: string; v?: string|number|null; mono?: boolean }) =>
+            v != null && v !== "" ? (
+              <div className="flex justify-between items-baseline gap-2 py-1 border-b border-[var(--tt-border)]/50 last:border-0">
+                <span className="text-[11px] text-[var(--tt-fg-dim)] shrink-0">{k}</span>
+                <span className={`text-[11px] text-right text-[var(--tt-fg)] truncate max-w-[180px] ${mono?"font-mono":""}`} title={String(v)}>{String(v)}</span>
+              </div>
+            ) : null;
+          const SH = ({ label }: { label: string }) => (
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--tt-fg-dim)] mb-2 mt-4 first:mt-0">{label}</div>
+          );
+
+          return (
+            <div className="flex-1 flex min-h-0 overflow-hidden">
+              <div className="flex-1 overflow-y-auto p-5 min-w-0">
+                <h2 className="text-[12px] font-semibold text-[var(--tt-fg)] mb-3 uppercase tracking-wide">
+                  {rawEvents.length} request{rawEvents.length !== 1 ? "s" : ""}
+                  {rawEvents.length !== successes.length && <span className="ml-2 text-red-400 font-normal">{rawEvents.length-successes.length} failed</span>}
+                </h2>
+                <div className="rounded-[var(--tt-radius)] border border-[var(--tt-border)] overflow-hidden">
+                  <table className="w-full text-[11px]">
+                    <thead>
+                      <tr className="bg-[var(--tt-sunken)] border-b border-[var(--tt-border)]">
+                        {["Time (UTC)","Model","In","Out","Cached","Latency","TTFT","OK"].map((h,i) => (
+                          <th key={h} className={`px-3 py-2 text-[var(--tt-fg-dim)] font-medium ${i<2?"text-left":"text-right"} ${i===7?"text-center":""}`}>{h}</th>
+                        ))}
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody>
+                      {rawEvents.map((r: TraceValue, i: number) => {
+                        const ts     = r.timestamp ? new Date(r.timestamp) : null;
+                        const tok    = r.tokens || {};
+                        const inp    = tok.input_tokens ?? 0;
+                        const outT   = tok.output_tokens ?? 0;
+                        const cached = tok.cached_tokens ?? tok.cache_read_tokens ?? 0;
+                        const latMs  = r.latency_ms ?? 0;
+                        const ttftMs = r.ttft_ms ?? 0;
+                        const failed = r.failed ?? false;
+                        return (
+                          <tr key={i} className={`border-b border-[var(--tt-border)] last:border-0 hover:bg-[var(--tt-panel)]/40 ${failed?"opacity-50":""}`}>
+                            <td className="px-3 py-1.5 text-[var(--tt-fg-muted)] font-mono whitespace-nowrap">{ts ? ts.toISOString().slice(11,19) : "—"}</td>
+                            <td className="px-3 py-1.5 text-[var(--tt-fg)] max-w-[160px] truncate font-mono text-[10px]" title={r.model}>{r.model||r.alias||"—"}</td>
+                            <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">{inp.toLocaleString()}</td>
+                            <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">{outT.toLocaleString()}</td>
+                            <td className="px-3 py-1.5 text-right text-[var(--tt-fg-dim)] font-mono">{cached.toLocaleString()}</td>
+                            <td className="px-3 py-1.5 text-right text-[var(--tt-fg-muted)] font-mono">{fmt(latMs)}</td>
+                            <td className="px-3 py-1.5 text-right text-[var(--tt-fg-dim)] font-mono">{ttftMs ? fmt(ttftMs) : "—"}</td>
+                            <td className="px-3 py-1.5 text-center"><span className={`inline-block w-1.5 h-1.5 rounded-full ${failed?"bg-red-400":"bg-emerald-400"}`} title={failed ? String(r.fail?.status_code??"failed") : "ok"} /></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <aside className="w-72 shrink-0 border-l border-[var(--tt-border)] bg-[var(--tt-sunken)]/60 overflow-y-auto p-4">
+                <SH label="Session" />
+                <SR k="Duration"    v={durMs > 0 ? fmtD(durMs) : undefined} />
+                <SR k="Requests"    v={`${successes.length} ok, ${rawEvents.length-successes.length} failed`} />
+                <SR k="Models"      v={models.join(", ")} />
+                <SR k="Credential"  v={cred} />
+                <SR k="Client IP"   v={clientIp} mono />
+                <SR k="User-Agent"  v={ua} />
+                <SR k="Geo"         v={geo} />
+                <SR k="Tier"        v={tier} />
+
+                <SH label="Tokens" />
+                <SR k="Input"       v={totalInp.toLocaleString()} mono />
+                <SR k="Output"      v={totalOut.toLocaleString()} mono />
+                <SR k="Cache read"  v={totalCached.toLocaleString()} mono />
+                <SR k="Cache write" v={totalCw.toLocaleString()} mono />
+
+                <SH label="Latency" />
+                <SR k="Avg"  v={avgLat  ? fmt(avgLat)  : undefined} mono />
+                <SR k="p95"  v={p95Lat  ? fmt(p95Lat)  : undefined} mono />
+                <SR k="TTFT" v={avgTtft ? fmt(avgTtft) : undefined} mono />
+
+                {(rl5h || rl7d) && (<>
+                  <SH label="Rate limits (last)" />
+                  <SR k="5h utilization" v={rl5h ? `${(parseFloat(rl5h)*100).toFixed(1)}%` : undefined} mono />
+                  <SR k="7d utilization" v={rl7d ? `${(parseFloat(rl7d)*100).toFixed(1)}%` : undefined} mono />
+                </>)}
+
+                {upSid && (<>
+                  <SH label="Upstream session" />
+                  <div className="text-[10px] font-mono text-[var(--tt-fg-muted)] break-all">{upSid}</div>
+                </>)}
+              </aside>
             </div>
-          </div>
-        ) : (
+          );
+        })() : (
         <div className="flex-1 flex items-center justify-center p-12">
           <div className="max-w-md text-center space-y-4">
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-[var(--tt-radius-lg)] bg-[var(--tt-panel)] border border-[var(--tt-border)] text-[var(--tt-fg-dim)]">
