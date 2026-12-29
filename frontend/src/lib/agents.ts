@@ -14,7 +14,7 @@ export type AgentKey =
   | "claude" | "codex" | "gemini" | "antigravity"
   | "qwen" | "vibe" | "cursor" | "copilot" | "opencode" | "hermes" | "grok"
   | "openai_compat" | "cline" | "smallcode" | "pi" | "muse" | "prime" | "dsh"
-  | "qoder" | "qoder-cn" | "zcode" | "kimi" | "omp";
+  | "qoder" | "qoder-cn" | "zcode" | "kimi" | "omp" | "cliproxy";
 
 export interface AgentMeta {
   key: AgentKey;
@@ -59,6 +59,9 @@ export const AGENTS: Record<AgentKey, AgentMeta> = {
   // Oh My Pi's mark is monochrome, so it takes the same theme-aware neutral
   // treatment as qoder/zcode: a near-white hex plus a `--agent-omp` override.
   omp:         { key: "omp",         label: "Oh My Pi",    hex: "#e4e4e7", icon: OmpIcon },
+  // CLIProxyAPI is a request-routing proxy; its icon follows the proxy/server
+  // family (openai_compat) but with a distinct teal accent.
+  cliproxy:    { key: "cliproxy",    label: "CLIProxyAPI",  hex: "#0ea5e9", icon: Server },
 };
 
 const FALLBACK: AgentMeta = {

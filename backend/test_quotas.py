@@ -942,7 +942,7 @@ def test_default_quota_providers_roster_is_exact_and_stable():
         "codex", "claude", "cursor", "opencode", "copilot", "grok", "gemini",
         "antigravity", "qwen", "vibe", "hermes", "cline", "pi", "omp",
         "smallcode", "muse", "prime", "dsh", "qoder", "qoder-cn", "zcode", "kimi",
-        "openai_compat",
+        "openai_compat", "cliproxy",
     ]
 
     native = [p for p in providers if not isinstance(p, StaticQuotaProvider)]
@@ -956,7 +956,7 @@ def test_default_quota_providers_roster_is_exact_and_stable():
     assert set(statics) == {
         "antigravity", "qwen", "vibe", "hermes", "cline", "pi", "omp",
         "smallcode", "muse", "prime", "dsh", "qoder", "qoder-cn", "zcode", "kimi",
-        "openai_compat",
+        "openai_compat", "cliproxy",
     }
     assert statics["omp"].display_name == "Oh My Pi"
     assert statics["qwen"].display_name == "Qwen CLI"

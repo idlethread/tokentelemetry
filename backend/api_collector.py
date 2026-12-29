@@ -407,4 +407,227 @@ def default_api_collector_service() -> "ApiCollectorService":
     point for deployments that want a named set of collectors active at
     startup without importing each collector module at the top level.
     """
-    return ApiCollectorService([])
+    return ApiCollectorService([
+        ClipProxyApiCollector(),
+    ])
+# ---------------------------------------------------------------------------
+# CLIProxyAPI concrete collector
+# ---------------------------------------------------------------------------
+
+# Environment variables that configure this collector without touching code.
+_ENV_URL = "CLIPROXY_MGMT_URL"
+_ENV_KEY = "CLIPROXY_MGMT_KEY"
+_ENV_POLL = "CLIPROXY_POLL_SECS"
+_ENV_BATCH = "CLIPROXY_BATCH_SIZE"
+
+# 30-minute inactivity gap → new session
+_SESSION_GAP_SECS = 30 * 60
+
+
+def _cliproxy_config_from_env() -> ApiCollectorConfig:
+    return ApiCollectorConfig(
+        base_url=os.environ.get(_ENV_URL, "").strip(),
+        api_key=os.environ.get(_ENV_KEY, "").strip(),
+        poll_interval_secs=int(os.environ.get(_ENV_POLL, "30")),
+        batch_size=int(os.environ.get(_ENV_BATCH, "200")),
+        destructive=True,
+        record_id_field="request_id",
+    )
+
+
+def _parse_ts(ts_str: str) -> Optional[datetime]:
+    if not ts_str:
+        return None
+    try:
+        return datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+
+
+def _client_label(api_key: str) -> str:
+    """Map sk-cpak-<label>-... → label; fallback to first 8 chars."""
+    if not isinstance(api_key, str):
+        return "unknown"
+    prefix = "sk-cpak-"
+    if api_key.startswith(prefix):
+        rest = api_key[len(prefix):]
+        label = rest.split("-")[0]
+        if label:
+            return label
+    return (api_key[:8] + "…") if len(api_key) > 8 else api_key
+
+
+def _credential_label(source: str) -> str:
+    """Turn a credential filename into a readable label."""
+    import re
+    name = source.removesuffix(".json") if source else source
+    if not name:
+        return "unknown"
+    m = re.search(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}", name)
+    if m:
+        provider = re.sub(r"[-_]*" + re.escape(m.group()) + r"[-_]*", "", name).strip("-_")
+        provider = re.sub(r"-[0-9a-f]{6,}", "", provider).strip("-")
+        return f"{provider} ({m.group()})" if provider else m.group()
+    return re.sub(r"-[0-9a-f]{8,}.*$", "", name)
+
+
+class ClipProxyApiCollector(ApiCollector):
+    """Accumulates per-request telemetry from CLIProxyAPI's management queue.
+
+    Requires:
+      CLIPROXY_MGMT_URL=http://127.0.0.1:8081   (or the tailnet address)
+      CLIPROXY_MGMT_KEY=<management key>
+
+    Optional:
+      CLIPROXY_POLL_SECS=30     poll interval in seconds (default 30)
+      CLIPROXY_BATCH_SIZE=200   records per HTTP call (default 200)
+
+    The queue endpoint is destructive (pop-on-read), so this collector
+    persists every batch to SQLite immediately on receipt.
+    """
+
+    collector_id = "cliproxy"
+    display_name = "CLIProxyAPI"
+
+    def __init__(
+        self,
+        config: Optional[ApiCollectorConfig] = None,
+    ) -> None:
+        super().__init__(config or _cliproxy_config_from_env())
+
+    def fetch_url(self) -> str:
+        return (
+            f"{self.config.base_url.rstrip('/')}"
+            f"/v8/management/observability/usage/queue"
+            f"?count={self.config.batch_size}"
+        )
+
+    def request_headers(self) -> Dict[str, str]:
+        return {"Authorization": f"Bearer {self.config.api_key}"}
+
+    def group_into_sessions(
+        self, records: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Group per-request records into sessions by (api_key, source)."""
+        from collections import defaultdict
+        import hashlib
+
+        buckets: Dict[tuple, List[Dict[str, Any]]] = defaultdict(list)
+        for rec in records:
+            key = (rec.get("api_key", ""), rec.get("source", ""))
+            buckets[key].append(rec)
+
+        sessions: List[Dict[str, Any]] = []
+
+        for (api_key, source), recs in buckets.items():
+            def _ts(r: Dict[str, Any]) -> float:
+                dt = _parse_ts(r.get("timestamp", ""))
+                return dt.timestamp() if dt else 0.0
+
+            recs_sorted = sorted(recs, key=_ts)
+            current_group: List[Dict[str, Any]] = []
+            last_ts = 0.0
+
+            for rec in recs_sorted:
+                ts = _ts(rec)
+                if current_group and (ts - last_ts) > _SESSION_GAP_SECS:
+                    sessions.append(
+                        self._make_session(current_group, api_key, source)
+                    )
+                    current_group = []
+                current_group.append(rec)
+                last_ts = ts
+
+            if current_group:
+                sessions.append(
+                    self._make_session(current_group, api_key, source)
+                )
+
+        sessions.sort(key=lambda s: s["timestamp"], reverse=True)
+        return sessions
+
+    def _make_session(
+        self,
+        recs: List[Dict[str, Any]],
+        api_key: str,
+        source: str,
+    ) -> Dict[str, Any]:
+        import hashlib
+
+        def _ts(r: Dict[str, Any]) -> float:
+            dt = _parse_ts(r.get("timestamp", ""))
+            return dt.timestamp() if dt else 0.0
+
+        ts_values = [_ts(r) for r in recs]
+        start_ts = min(ts_values)
+        end_ts = max(ts_values)
+        end_dt = datetime.fromtimestamp(end_ts, tz=timezone.utc)
+
+        inp = out = cached = reasoning = total = fail_count = 0
+        models_seen: List[str] = []
+        for rec in recs:
+            if rec.get("failed"):
+                fail_count += 1
+                continue
+            tok = rec.get("tokens") or {}
+            inp += tok.get("input_tokens", 0) or 0
+            out += tok.get("output_tokens", 0) or 0
+            cached += tok.get("cached_tokens", 0) or 0
+            reasoning += tok.get("reasoning_tokens", 0) or 0
+            total += tok.get("total_tokens", 0) or 0
+            m = rec.get("model") or rec.get("alias") or ""
+            if m and m not in models_seen:
+                models_seen.append(m)
+
+        sid_raw = f"cliproxy:{start_ts:.0f}:{api_key}:{source}"
+        sid = "cliproxy-" + hashlib.sha1(sid_raw.encode()).hexdigest()[:16]
+
+        client_label = _client_label(api_key)
+        project = _credential_label(source)
+        n_req = len(recs)
+        display = (
+            f"{n_req} request{'s' if n_req != 1 else ''} via {client_label}"
+            + (f" ({fail_count} failed)" if fail_count else "")
+        )
+
+        return {
+            "id": sid,
+            "agent": "cliproxy",
+            "project": project,
+            "timestamp": end_dt,
+            "display": display,
+            "text": display,
+            "tokens": {
+                "input": inp,
+                "output": out,
+                "cached": cached,
+                "reasoning": reasoning,
+                "total": total,
+            },
+            "cost": None,
+            "model": models_seen[0] if models_seen else None,
+            "mcp_tools": [],
+            "artifacts": [],
+            "source_subtype": client_label,
+            "cliproxy_client": client_label,
+            "cliproxy_source": source,
+            "cliproxy_requests": n_req,
+            "cliproxy_failed": fail_count,
+            "stub": False,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Default service factory
+# ---------------------------------------------------------------------------
+
+def default_api_collector_service() -> ApiCollectorService:
+    """Build the default service with all known collectors.
+
+    Collectors that lack credentials are registered but idle — they will
+    not start a background thread and scan_sessions() returns [] for them.
+    This is the same pattern as StaticQuotaProvider in quotas.py.
+    """
+    return ApiCollectorService([
+        ClipProxyApiCollector(),
+    ])
