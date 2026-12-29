@@ -60,7 +60,7 @@ BUILDERS: Dict[str, Callable[..., Dict[str, Any]]] = {
 # deleted: the frontend distinguishes "installed: false, planned: true" (we
 # support it, no panel yet) from a plain "not installed", and a new agent should
 # land here before it lands above.
-PLANNED: tuple[str, ...] = ()
+PLANNED: tuple[str, ...] = ("cliproxy",)
 
 # Nothing is excluded. Hermes has a panel of its own now, but a narrow one:
 # it carries only what its /hermes/* pages do not already show, and links
