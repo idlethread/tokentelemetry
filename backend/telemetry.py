@@ -199,6 +199,7 @@ _KNOWN_AGENTS = {
     "pi", "cline", "muse", "prime", "smallcode", "dsh", "qoder",
     "qoder-cn",
     "zcode", "kimi", "omp",
+    "cliproxy",
 }
 
 # `agent` rides on harness.scanned and on page.viewed for an agent panel. It is

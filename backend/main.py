@@ -29,6 +29,7 @@ from quotas import (
     QuotaService, default_quota_providers,
 )
 import scan_cache
+import cliproxy_scan
 import antigravity_usage
 import harness_panels
 import codex_goals
@@ -842,6 +843,7 @@ def _zcode_db_for_session(session_id: str) -> Optional[Path]:
 # Mirror that contract so we read from wherever the agent actually writes.
 HERMES_DIR = Path(os.environ.get("HERMES_HOME") or (HOME / ".hermes")).expanduser()
 HERMES_DB = HERMES_DIR / "state.db"
+CLIPROXY_USAGE_LOG = cliproxy_scan.USAGE_LOG_PATH
 HERMES_PROFILES_DIR = HERMES_DIR / "profiles"
 
 # Grok Build (xAI) — the TUI/agent this conversation is running in.
@@ -3533,6 +3535,7 @@ def _list_available_agents() -> list:
     if any((Path(r).expanduser() / ".smallcode" / "traces").is_dir() for r in SMALLCODE_EXTRA_ROOTS):
         agents.append("smallcode")
     # if OLLAMA_DIR.exists(): agents.append("ollama")
+    if CLIPROXY_USAGE_LOG.exists(): agents.append("cliproxy")
     return agents
 
 
@@ -10018,6 +10021,9 @@ def _scan_sessions_sync():
     # (rollups, filters, durable history) sees the same string.
     for s in sessions:
         s["project"] = canonical_project(s["project"])
+
+    # CLIProxyAPI usage log — covers requests from every machine on the tailnet
+    sessions.extend(cliproxy_scan.scan_sessions(CLIPROXY_USAGE_LOG))
 
     # Global sort by timestamp descending
     sessions.sort(key=lambda x: x["timestamp"], reverse=True)
