@@ -29,7 +29,6 @@ from quotas import (
     QuotaService, default_quota_providers,
 )
 import scan_cache
-import cliproxy_scan
 import api_collector
 import antigravity_usage
 import harness_panels
@@ -844,7 +843,6 @@ def _zcode_db_for_session(session_id: str) -> Optional[Path]:
 # Mirror that contract so we read from wherever the agent actually writes.
 HERMES_DIR = Path(os.environ.get("HERMES_HOME") or (HOME / ".hermes")).expanduser()
 HERMES_DB = HERMES_DIR / "state.db"
-CLIPROXY_USAGE_LOG = cliproxy_scan.USAGE_LOG_PATH
 # Lazy singleton; started on first scan or first /quotas call.
 _api_collector_service: Optional[api_collector.ApiCollectorService] = None
 
@@ -3546,7 +3544,7 @@ def _list_available_agents() -> list:
     if any((Path(r).expanduser() / ".smallcode" / "traces").is_dir() for r in SMALLCODE_EXTRA_ROOTS):
         agents.append("smallcode")
     # if OLLAMA_DIR.exists(): agents.append("ollama")
-    if CLIPROXY_USAGE_LOG.exists() or _get_api_collector_service().active_collector_ids:
+    if _get_api_collector_service().active_collector_ids:
         agents.append("cliproxy")
     return agents
 
@@ -10037,7 +10035,6 @@ def _scan_sessions_sync():
     # CLIProxyAPI telemetry — from the file sidecar (if present) and/or
     # the API collector (if CLIPROXY_MGMT_URL + CLIPROXY_MGMT_KEY are set).
     # Both sources deduplicate by session id so running both is safe.
-    sessions.extend(cliproxy_scan.scan_sessions(CLIPROXY_USAGE_LOG))
     sessions.extend(_get_api_collector_service().scan_sessions())
 
     # Global sort by timestamp descending
