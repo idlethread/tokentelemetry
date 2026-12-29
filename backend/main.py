@@ -11552,6 +11552,41 @@ def _load_session_detail(session_id: str, agent: str, *, raw: bool = False):
                     events.append({"type": role or "assistant", "payload": {"content": text}, **base})
                 return events
         return {"error": "Not found"}
+    elif agent == "cliproxy":
+        # CLIProxyAPI sessions have no conversation transcript — they are
+        # collections of per-request proxy records. Return the records for
+        # this session so the frontend can render them.
+        try:
+            from api_collector import _parse_ts as _cpa_parse_ts
+            svc = _get_api_collector_service()
+            for collector in svc._collectors:
+                if collector.collector_id != "cliproxy":
+                    continue
+                all_records = collector.load_records()
+                for sess in collector.group_into_sessions(all_records):
+                    if sess.get("id") != session_id:
+                        continue
+                    ak  = sess.get("cliproxy_source_api_key", "")
+                    src = sess.get("cliproxy_source", "")
+                    # Records belonging to this (api_key, source) group.
+                    def _ts(r):
+                        dt = _cpa_parse_ts(r.get("timestamp", ""))
+                        return dt.timestamp() if dt else 0.0
+                    matched = sorted(
+                        [r for r in all_records
+                         if r.get("api_key", "") == ak and r.get("source", "") == src],
+                        key=_ts,
+                    )
+                    return {
+                        "agent": "cliproxy",
+                        "session_id": session_id,
+                        "requests": matched,
+                        "request_count": len(matched),
+                    }
+                return {"agent": "cliproxy", "requests": [], "request_count": 0}
+        except Exception:
+            pass
+        return {"agent": "cliproxy", "requests": [], "request_count": 0}
     # elif agent == "ollama":
     #     if (OLLAMA_DIR / "history").exists():
     #         with open(OLLAMA_DIR / "history", "r") as f:

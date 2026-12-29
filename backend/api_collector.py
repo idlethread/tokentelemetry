@@ -611,6 +611,7 @@ class ClipProxyApiCollector(ApiCollector):
             "source_subtype": client_label,
             "cliproxy_client": client_label,
             "cliproxy_source": source,
+            "cliproxy_source_api_key": api_key,
             "cliproxy_requests": n_req,
             "cliproxy_failed": fail_count,
             "stub": False,
